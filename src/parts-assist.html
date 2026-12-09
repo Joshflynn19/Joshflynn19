@@ -549,7 +549,7 @@ footer{background:var(--navy);padding:4rem 0 0;border-top:1px solid rgba(255,255
     if(S.sent){
       h+='<div style="padding:24px;text-align:center"><div style="font-size:34px;margin-bottom:8px">\u2713</div>'+
         '<div style="font-weight:700;color:var(--navy);font-size:17px;font-family:\'Barlow Condensed\',sans-serif">Enquiry sent</div>'+
-        '<div style="color:var(--mute);font-size:13px;margin-top:8px;line-height:1.5">Your enquiry'+(S.form.reference?' (ref '+esc(S.form.reference)+')':'')+(S.form.vessel?' for '+esc(S.form.vessel):'')+' has opened in your email app. Send it and we\u2019ll follow up with a quote.</div>'+
+        '<div style="color:var(--mute);font-size:13px;margin-top:8px;line-height:1.5">Your enquiry'+(S.ref?' has reference <b>'+esc(S.ref)+'</b>':'')+(S.form.reference?' (your ref '+esc(S.form.reference)+')':'')+(S.form.vessel?' for '+esc(S.form.vessel):'')+' has been sent to our parts team. You will receive an email acknowledgement now, and we\u2019ll follow up with a quote.</div>'+
         '<button class="primary" style="margin-top:18px" data-act="done">Done</button></div>';
     } else {
       h+='<div style="display:flex;flex-direction:column;flex:1;min-height:0"><div class="scroll" style="padding:6px 18px">';
@@ -577,8 +577,9 @@ footer{background:var(--navy);padding:4rem 0 0;border-top:1px solid rgba(255,255
           '<input id="f_email" class="inp" data-form="email" placeholder="Email" value="'+att(S.form.email)+'">'+
           '<input id="f_vessel" class="inp" data-form="vessel" placeholder="Vessel" value="'+att(S.form.vessel)+'">'+
           '<input id="f_reference" class="inp" data-form="reference" placeholder="Your reference" style="grid-column:1 / -1" value="'+att(S.form.reference)+'"></div>'+
-          '<button class="primary" data-act="submit"'+(dis?' disabled':'')+'>Send enquiry ('+d.cartCount+' '+(d.cartCount===1?'part':'parts')+')</button>'+
-          '<p style="font-size:11px;color:var(--mute);margin:8px 2px 0;line-height:1.4">This opens your email app with the parts list and your details ready to send to '+esc(ENQUIRY_EMAIL)+'.</p></div>';
+          (S.err?'<div role="alert" style="background:#fdecea;border:1px solid #f5c2c0;color:#8a1c1c;border-radius:6px;padding:8px 10px;margin:8px 0;font-size:12px">'+esc(S.err)+' Or call +44 151 440 3843.</div>':'')+
+          '<button class="primary" data-act="submit"'+(dis||S.sending?' disabled':'')+'>'+(S.sending?'Sending\u2026':'Send enquiry ('+d.cartCount+' '+(d.cartCount===1?'part':'parts')+')')+'</button>'+
+          '<p style="font-size:11px;color:var(--mute);margin:8px 2px 0;line-height:1.4">Sends your parts list and details to ANP Marine. You will receive an acknowledgement with a reference.</p></div>';
       }
       h+='</div>';
     }
@@ -616,19 +617,22 @@ footer{background:var(--navy);padding:4rem 0 0;border-top:1px solid rgba(255,255
     S.gs="";S.q="";
     return true;
   }
+  var SR_ENDPOINT="https://trade.anpmarine.co.uk/public/service-request";   // ANP Trade: emails Service@ and acknowledges the sender
+  function mailFallback(subject,body){window.location.href="mailto:"+ENQUIRY_EMAIL+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);}
   function submit(){
     var d=derive();
     var lines=d.cartList.map(function(it){return it.qty+" x "+(it.part.p||"")+"  "+(it.part.d||"");}).join("\n");
     var subject="Parts enquiry"+(S.form.reference?" - "+S.form.reference:"")+(S.form.vessel?" - "+S.form.vessel:"");
     var body="Company: "+S.form.company+"\nContact: "+S.form.contact+"\nEmail: "+S.form.email+"\nVessel: "+S.form.vessel+"\nReference: "+S.form.reference+"\n\nParts requested:\n"+lines+"\n";
-    if(FORM_ENDPOINT){
-      fetch(FORM_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({access_key:FORM_KEY,subject:subject,from_name:S.form.company,email:S.form.email,message:body})})
-        .then(function(){S.sent=true;render();})
-        .catch(function(){window.location.href="mailto:"+ENQUIRY_EMAIL+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);S.sent=true;render();});
-    } else {
-      window.location.href="mailto:"+ENQUIRY_EMAIL+"?subject="+encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
-      S.sent=true;render();
-    }
+    if(S.sending) return;
+    S.sending=true;S.err="";render();
+    var msg=(S.form.reference?"Customer reference: "+S.form.reference+"\n":"")+"Parts requested:\n"+lines;
+    fetch(SR_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"parts",name:S.form.contact,company:S.form.company,email:S.form.email,vessel:S.form.vessel,message:msg,website:""})})
+      .then(function(r){return r.json().then(function(j){return {ok:r.ok&&j&&j.ok,j:j};});})
+      .then(function(res){S.sending=false;
+        if(res.ok){S.ref=res.j.ref||"";S.sent=true;render();}
+        else{S.err=(res.j&&res.j.error)||"Your enquiry could not be sent.";render();}})
+      .catch(function(){S.sending=false;S.err="Your enquiry could not be sent from this page. Your email app will open with the parts list instead.";render();mailFallback(subject,body);});
   }
 
   function render(){
@@ -650,7 +654,7 @@ footer{background:var(--navy);padding:4rem 0 0;border-top:1px solid rgba(255,255
     else if(act==="closeOverlay"){if(e.target.classList.contains("overlay")){S.drawer=false;render();}}
     else if(act==="clearGs"){S.gs="";render();}
     else if(act==="submit"){submit();}
-    else if(act==="done"){S.sent=false;S.cart={};S.drawer=false;S.form={company:"",contact:"",email:"",vessel:"",reference:""};render();}
+    else if(act==="done"){S.sent=false;S.ref="";S.err="";S.cart={};S.drawer=false;S.form={company:"",contact:"",email:"",vessel:"",reference:""};render();}
   });
   app.addEventListener("input",function(e){
     var t=e.target;
