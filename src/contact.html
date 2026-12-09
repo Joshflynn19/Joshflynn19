@@ -918,9 +918,11 @@ function submitForm() {
   btn.disabled = true; label.textContent = 'Sending...';
   const payload = { type: currentEnquiry, name: srVal('f-name'), company: srVal('f-company'), email: srVal('f-email'), phone: srVal('f-phone'),
     vessel: srVal('f-vessel'), location: srVal('f-location'), vesseltype: srVal('f-vesseltype'), system: srVal('f-system'), message: srVal('f-message'), website: srVal('f-website') };
-  fetch(SR_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+  window.anpTs.get().then(function (tok) { payload.turnstile = tok;
+  return fetch(SR_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); })
     .then(function (r) { return r.json().then(function (j) { return { ok: r.ok && j && j.ok, j: j }; }); })
     .then(function (res) {
+      window.anpTs.reset();
       btn.disabled = false; label.textContent = oldLabel;
       if (!res.ok) { srError((res.j && res.j.error) || 'Sorry, your enquiry could not be sent.'); return; }
       document.getElementById('form-fields').style.display = 'none';
@@ -930,7 +932,7 @@ function submitForm() {
         ? 'Your breakdown request has been sent to our on-call engineering team.' + ref + ' An engineer will contact you as soon as possible. If you need immediate assistance, call +44 151 440 3843 now.'
         : 'Your enquiry has been sent to our technical team.' + ref + ' You will receive an email acknowledgement now and a reply within 4 business hours (Mon–Fri 08:00–18:00 UK time).';
     })
-    .catch(function () { btn.disabled = false; label.textContent = oldLabel; srError('Sorry, your enquiry could not be sent. Please check your connection.'); });
+    .catch(function () { window.anpTs.reset(); btn.disabled = false; label.textContent = oldLabel; srError('Sorry, your enquiry could not be sent. Please check your connection.'); });
 }
 
 // ── MOBILE NAV ──
@@ -952,5 +954,37 @@ const obs = new IntersectionObserver(entries => {
 document.querySelectorAll('.fade-up').forEach(el => obs.observe(el));
 </script>
 
+<!-- Cloudflare Turnstile bot check for the enquiry forms (runs only when a form is sent) -->
+<div id="anp-ts" style="position:fixed;right:12px;bottom:12px;z-index:9999"></div>
+<script>
+window.anpTs = (function () {
+  var KEY = '0x4AAAAAAGnrd-vI7_qLqWPE', id = null, wait = [];
+  function ready() { return window.turnstile && typeof turnstile.render === 'function'; }
+  function done(t) { var w = wait; wait = []; w.forEach(function (f) { f(t); }); }
+  function ensure() {
+    if (id !== null || !ready()) return;
+    id = turnstile.render('#anp-ts', { sitekey: KEY, execution: 'execute', appearance: 'interaction-only',
+      callback: done, 'error-callback': function () { done(''); return true; } });
+  }
+  return {
+    get: function () {
+      return new Promise(function (res) {
+        var tries = 0;
+        (function go() {
+          if (!ready()) { if (++tries > 50) return res(''); return setTimeout(go, 200); }
+          ensure();
+          var t = ''; try { t = turnstile.getResponse(id) || ''; } catch (e) {}
+          if (t) return res(t);
+          wait.push(res);
+          try { turnstile.execute(id); } catch (e) {}
+          setTimeout(function () { var i = wait.indexOf(res); if (i >= 0) { wait.splice(i, 1); res(''); } }, 30000);
+        })();
+      });
+    },
+    reset: function () { try { if (id !== null) turnstile.reset(id); } catch (e) {} }
+  };
+})();
+</script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </body>
 </html>

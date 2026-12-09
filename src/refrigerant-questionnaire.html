@@ -1013,9 +1013,9 @@ function sendQuestionnaire() {
   const photos = [...form.querySelectorAll('input[type=file]')].reduce((n, f) => n + (f.files ? f.files.length : 0), 0);
   if (photos) lines.push('Photos selected: ' + photos + ' (not sent online – ask the customer to email them)');
   const payload = { type: 'questionnaire', name: data.get('ce_name') || '', email: data.get('report_email') || '', phone: data.get('ce_phone') || '', vessel: (data.get('vessel_name') || '') + (data.get('imo_number') ? ' (IMO ' + data.get('imo_number') + ')' : ''), location: data.get('location') || '', vesseltype: data.get('vessel_type') || '', system: 'Refrigerant conversion', message: lines.join('\n'), website: '' };
-  fetch(QSR_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+  window.anpTs.get().then(tok => { payload.turnstile = tok; return fetch(QSR_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); })
     .then(r => r.json().then(j => ({ ok: r.ok && j && j.ok, j })))
-    .then(res => { qsrResult = res.ok ? { state: 'sent', ref: res.j.ref || '' } : { state: 'failed', ref: '' }; updateSubmitMessage(); })
+    .then(res => { window.anpTs.reset(); qsrResult = res.ok ? { state: 'sent', ref: res.j.ref || '' } : { state: 'failed', ref: '' }; updateSubmitMessage(); })
     .catch(() => { qsrResult = { state: 'failed', ref: '' }; updateSubmitMessage(); });
 }
 function updateSubmitMessage() {
@@ -1272,5 +1272,37 @@ async function sendChatMessage() {
 updateProgress();
 </script>
 
+<!-- Cloudflare Turnstile bot check for the enquiry forms (runs only when a form is sent) -->
+<div id="anp-ts" style="position:fixed;right:12px;bottom:12px;z-index:9999"></div>
+<script>
+window.anpTs = (function () {
+  var KEY = '0x4AAAAAAGnrd-vI7_qLqWPE', id = null, wait = [];
+  function ready() { return window.turnstile && typeof turnstile.render === 'function'; }
+  function done(t) { var w = wait; wait = []; w.forEach(function (f) { f(t); }); }
+  function ensure() {
+    if (id !== null || !ready()) return;
+    id = turnstile.render('#anp-ts', { sitekey: KEY, execution: 'execute', appearance: 'interaction-only',
+      callback: done, 'error-callback': function () { done(''); return true; } });
+  }
+  return {
+    get: function () {
+      return new Promise(function (res) {
+        var tries = 0;
+        (function go() {
+          if (!ready()) { if (++tries > 50) return res(''); return setTimeout(go, 200); }
+          ensure();
+          var t = ''; try { t = turnstile.getResponse(id) || ''; } catch (e) {}
+          if (t) return res(t);
+          wait.push(res);
+          try { turnstile.execute(id); } catch (e) {}
+          setTimeout(function () { var i = wait.indexOf(res); if (i >= 0) { wait.splice(i, 1); res(''); } }, 30000);
+        })();
+      });
+    },
+    reset: function () { try { if (id !== null) turnstile.reset(id); } catch (e) {} }
+  };
+})();
+</script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </body>
 </html>

@@ -627,12 +627,12 @@ footer{background:var(--navy);padding:4rem 0 0;border-top:1px solid rgba(255,255
     if(S.sending) return;
     S.sending=true;S.err="";render();
     var msg=(S.form.reference?"Customer reference: "+S.form.reference+"\n":"")+"Parts requested:\n"+lines;
-    fetch(SR_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"parts",name:S.form.contact,company:S.form.company,email:S.form.email,vessel:S.form.vessel,message:msg,website:""})})
+    window.anpTs.get().then(function(tok){return fetch(SR_ENDPOINT,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({type:"parts",name:S.form.contact,company:S.form.company,email:S.form.email,vessel:S.form.vessel,message:msg,website:"",turnstile:tok})});})
       .then(function(r){return r.json().then(function(j){return {ok:r.ok&&j&&j.ok,j:j};});})
-      .then(function(res){S.sending=false;
+      .then(function(res){S.sending=false;window.anpTs.reset();
         if(res.ok){S.ref=res.j.ref||"";S.sent=true;render();}
         else{S.err=(res.j&&res.j.error)||"Your enquiry could not be sent.";render();}})
-      .catch(function(){S.sending=false;S.err="Your enquiry could not be sent from this page. Your email app will open with the parts list instead.";render();mailFallback(subject,body);});
+      .catch(function(){S.sending=false;window.anpTs.reset();S.err="Your enquiry could not be sent from this page. Your email app will open with the parts list instead.";render();mailFallback(subject,body);});
   }
 
   function render(){
@@ -684,5 +684,37 @@ if(cls)cls.addEventListener('click',function(){mobNav.classList.remove('open');}
 var faObs=new IntersectionObserver(function(entries){entries.forEach(function(e){if(e.isIntersecting)e.target.classList.add('visible');});},{threshold:.1});
 document.querySelectorAll('.fade-up').forEach(function(el){faObs.observe(el);});
 </script>
+<!-- Cloudflare Turnstile bot check for the enquiry forms (runs only when a form is sent) -->
+<div id="anp-ts" style="position:fixed;right:12px;bottom:12px;z-index:9999"></div>
+<script>
+window.anpTs = (function () {
+  var KEY = '0x4AAAAAAGnrd-vI7_qLqWPE', id = null, wait = [];
+  function ready() { return window.turnstile && typeof turnstile.render === 'function'; }
+  function done(t) { var w = wait; wait = []; w.forEach(function (f) { f(t); }); }
+  function ensure() {
+    if (id !== null || !ready()) return;
+    id = turnstile.render('#anp-ts', { sitekey: KEY, execution: 'execute', appearance: 'interaction-only',
+      callback: done, 'error-callback': function () { done(''); return true; } });
+  }
+  return {
+    get: function () {
+      return new Promise(function (res) {
+        var tries = 0;
+        (function go() {
+          if (!ready()) { if (++tries > 50) return res(''); return setTimeout(go, 200); }
+          ensure();
+          var t = ''; try { t = turnstile.getResponse(id) || ''; } catch (e) {}
+          if (t) return res(t);
+          wait.push(res);
+          try { turnstile.execute(id); } catch (e) {}
+          setTimeout(function () { var i = wait.indexOf(res); if (i >= 0) { wait.splice(i, 1); res(''); } }, 30000);
+        })();
+      });
+    },
+    reset: function () { try { if (id !== null) turnstile.reset(id); } catch (e) {} }
+  };
+})();
+</script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </body>
 </html>
