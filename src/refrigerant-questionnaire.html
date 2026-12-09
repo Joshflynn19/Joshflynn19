@@ -990,6 +990,38 @@ function submitQuestionnaire() {
   }
 
   generatePDF();
+  sendQuestionnaire();
+}
+
+// ── SEND ANSWERS TO ANP (service request) ──
+var QSR_ENDPOINT = 'https://trade.anpmarine.co.uk/public/service-request';
+var qsrResult = { state: 'sending', ref: '' };
+function sendQuestionnaire() {
+  const form = document.getElementById('conversionForm');
+  const data = new FormData(form);
+  const skip = { terms_agree: 1, report_email: 1 };
+  const lines = [];
+  for (const [k, v] of data.entries()) {
+    if (skip[k] || v instanceof File) continue;
+    const val = String(v).trim(); if (!val) continue;
+    const el = form.querySelector('[name="' + k + '"]');
+    let label = k.replace(/_/g, ' ');
+    const lab = el && (el.id ? form.querySelector('label[for="' + el.id + '"]') : null) || (el && el.closest('div') ? el.closest('div').querySelector('label') : null);
+    if (lab && lab.textContent.trim()) label = lab.textContent.replace(/\s+/g, ' ').replace(/\*/g, '').trim();
+    lines.push(label + ': ' + (el && el.type === 'checkbox' ? 'Yes' : val));
+  }
+  const photos = [...form.querySelectorAll('input[type=file]')].reduce((n, f) => n + (f.files ? f.files.length : 0), 0);
+  if (photos) lines.push('Photos selected: ' + photos + ' (not sent online – ask the customer to email them)');
+  const payload = { type: 'questionnaire', name: data.get('ce_name') || '', email: data.get('report_email') || '', phone: data.get('ce_phone') || '', vessel: (data.get('vessel_name') || '') + (data.get('imo_number') ? ' (IMO ' + data.get('imo_number') + ')' : ''), location: data.get('location') || '', vesseltype: data.get('vessel_type') || '', system: 'Refrigerant conversion', message: lines.join('\n'), website: '' };
+  fetch(QSR_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    .then(r => r.json().then(j => ({ ok: r.ok && j && j.ok, j })))
+    .then(res => { qsrResult = res.ok ? { state: 'sent', ref: res.j.ref || '' } : { state: 'failed', ref: '' }; updateSubmitMessage(); })
+    .catch(() => { qsrResult = { state: 'failed', ref: '' }; updateSubmitMessage(); });
+}
+function updateSubmitMessage() {
+  const el = document.getElementById('qsr-status'); if (!el) return;
+  if (qsrResult.state === 'sent') el.innerHTML = 'Your answers have been sent to our engineering team' + (qsrResult.ref ? ', reference <b>' + qsrResult.ref + '</b>' : '') + '. You will receive an email acknowledgement. Please email any photos to <a href="mailto:Service@ANPmarine.co.uk" class="text-blue-600 font-bold hover:underline">Service@ANPmarine.co.uk</a> quoting the reference.';
+  else if (qsrResult.state === 'failed') el.innerHTML = 'We could not send your answers automatically. Please email the downloaded PDF to <a href="mailto:Service@ANPmarine.co.uk" class="text-blue-600 font-bold hover:underline">Service@ANPmarine.co.uk</a>.';
 }
 
 // ── PDF GENERATION ──
@@ -1075,14 +1107,15 @@ function showSubmitConfirmation() {
         <i class="fas fa-circle-check text-emerald-500 text-4xl"></i>
       </div>
       <h2 class="text-2xl font-bold text-slate-800 mb-3">Questionnaire Submitted</h2>
-      <p class="text-slate-600 mb-2">Your PDF report has been generated and downloaded. Please email it to:</p>
-      <a href="mailto:Hello@ANPmarine.co.uk" class="text-blue-600 font-bold text-lg hover:underline">Hello@ANPmarine.co.uk</a>
+      <p class="text-slate-600 mb-2">Your PDF report has been downloaded for your records.</p>
+      <p id="qsr-status" class="text-slate-600 mb-2">Sending your answers to our engineering team&hellip;</p>
       <p class="text-slate-500 text-sm mt-4 mb-6">Or call our engineering team directly to discuss your conversion requirements:</p>
       <a href="tel:+441514403843" class="inline-flex items-center gap-2 bg-blue-600 text-white px-6 py-3 rounded-xl font-bold hover:bg-blue-700 transition-colors">
         <i class="fas fa-phone"></i> +44 151 440 3843
       </a>
       <p class="text-xs text-slate-400 mt-6">24/7 engineering response &mdash; not a call centre</p>
     </div>`;
+  updateSubmitMessage();
   nav.style.display = 'none';
 }
 
@@ -1204,11 +1237,12 @@ async function sendChatMessage() {
   appendTyping(chatPersona);
 
   try {
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
+    // Same proxy as ice.html – the browser cannot call the AI service directly
+    const response = await fetch('https://anp-proxy.josh-e5f.workers.dev', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
+        model: 'claude-sonnet-4-6',
         max_tokens: 600,
         system: SYSTEM_PROMPT,
         messages: conversationHistory,
