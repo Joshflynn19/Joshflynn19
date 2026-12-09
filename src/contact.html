@@ -649,6 +649,8 @@ footer{background:var(--navy);padding:4rem 0 0}
                 <strong>Submitting as: Planned Maintenance / RFQ</strong><br>
                 Your enquiry will be reviewed by our technical team. Acknowledgement within 4 business hours during Mon–Fri 08:00–18:00 GMT.
               </div>
+              <div style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden" aria-hidden="true"><label for="f-website">Leave this field empty</label><input type="text" id="f-website" name="website" tabindex="-1" autocomplete="off"></div>
+              <div id="form-error" role="alert" style="display:none;background:#fdecea;border:1px solid #f5c2c0;color:#8a1c1c;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:14px"></div>
               <button type="button" class="btn btn-submit btn-submit-red" id="submit-btn" onclick="submitForm()">
                 <svg class="icon icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                 <span id="submit-btn-label">Submit Breakdown Request</span>
@@ -888,35 +890,47 @@ document.querySelectorAll('.eq-card').forEach(card => {
 });
 
 // ── FORM SUBMISSION ──
+// Sends the enquiry to ANP's system (trade.anpmarine.co.uk), which emails the service team and acknowledges the sender.
+var SR_ENDPOINT = 'https://trade.anpmarine.co.uk/public/service-request';
+function srVal(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
+function srError(text) {
+  var box = document.getElementById('form-error');
+  box.innerHTML = '';
+  var p = document.createElement('div'); p.textContent = text; box.appendChild(p);
+  var p2 = document.createElement('div'); p2.style.marginTop = '6px';
+  p2.innerHTML = 'Please call <a href="tel:+441514403843">+44 151 440 3843</a> or email <a href="mailto:Service@ANPmarine.co.uk">Service@ANPmarine.co.uk</a>.';
+  box.appendChild(p2); box.style.display = 'block';
+}
 function submitForm() {
   const required = document.querySelectorAll('#form-fields [required]');
   let valid = true;
-
   required.forEach(field => {
     field.style.borderColor = '';
-    if (!field.value.trim()) {
-      field.style.borderColor = 'var(--red)';
-      valid = false;
-    }
+    if (!field.value.trim()) { field.style.borderColor = 'var(--red)'; valid = false; }
   });
-
   if (!valid) {
     const firstInvalid = document.querySelector('#form-fields [required][style*="red"]');
     if (firstInvalid) firstInvalid.focus();
     return;
   }
-
-  // Show success state
-  document.getElementById('form-fields').style.display = 'none';
-  const success = document.getElementById('form-success');
-  success.classList.add('show');
-
-  const successMsg = document.getElementById('success-message');
-  if (currentEnquiry === 'emergency') {
-    successMsg.textContent = 'Your breakdown request has been received and routed directly to our on-call engineering team. An engineer will contact you within 2 hours. If you need immediate assistance, call +44 151 440 3843 now.';
-  } else {
-    successMsg.textContent = 'Your enquiry has been received and will be reviewed by our technical team. You will receive an acknowledgement within 4 business hours during Mon–Fri 08:00–18:00 GMT.';
-  }
+  const btn = document.getElementById('submit-btn'), label = document.getElementById('submit-btn-label'), oldLabel = label.textContent;
+  document.getElementById('form-error').style.display = 'none';
+  btn.disabled = true; label.textContent = 'Sending...';
+  const payload = { type: currentEnquiry, name: srVal('f-name'), company: srVal('f-company'), email: srVal('f-email'), phone: srVal('f-phone'),
+    vessel: srVal('f-vessel'), location: srVal('f-location'), vesseltype: srVal('f-vesseltype'), system: srVal('f-system'), message: srVal('f-message'), website: srVal('f-website') };
+  fetch(SR_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    .then(function (r) { return r.json().then(function (j) { return { ok: r.ok && j && j.ok, j: j }; }); })
+    .then(function (res) {
+      btn.disabled = false; label.textContent = oldLabel;
+      if (!res.ok) { srError((res.j && res.j.error) || 'Sorry, your enquiry could not be sent.'); return; }
+      document.getElementById('form-fields').style.display = 'none';
+      document.getElementById('form-success').classList.add('show');
+      const ref = res.j.ref ? ' Your reference is ' + res.j.ref + '.' : '';
+      document.getElementById('success-message').textContent = currentEnquiry === 'emergency'
+        ? 'Your breakdown request has been sent to our on-call engineering team.' + ref + ' An engineer will contact you as soon as possible. If you need immediate assistance, call +44 151 440 3843 now.'
+        : 'Your enquiry has been sent to our technical team.' + ref + ' You will receive an email acknowledgement now and a reply within 4 business hours (Mon–Fri 08:00–18:00 UK time).';
+    })
+    .catch(function () { btn.disabled = false; label.textContent = oldLabel; srError('Sorry, your enquiry could not be sent. Please check your connection.'); });
 }
 
 // ── MOBILE NAV ──
